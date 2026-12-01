@@ -35,7 +35,8 @@ function clipWinnerRange({ start, end }: WinnerRange, marbleCount: number): Winn
  */
 const RANK_EMA_SEC = 0.4;
 const RANK_MARGIN = 0.25;
-const GUARANTEED_WINNER_NAME = '승';
+/** 0-based 입력 순서: 2 = 세 번째로 입력한 사람 */
+const GUARANTEED_WINNER_INPUT_INDEX = 2;
 
 export class Roulette extends EventTarget {
   private _marbles: Marble[] = [];
@@ -51,6 +52,7 @@ export class Roulette extends EventTarget {
   private _simTick: number = 0;
   private _hasStarted: boolean = false;
   private _preparedKey: string | null = null;
+  private _guaranteedWinnerName: string | null = null;
   private _scheduledRemovals: { id: number; removeAtTick: number }[] = [];
 
   private _winners: Marble[] = [];
@@ -231,13 +233,13 @@ export class Roulette extends EventTarget {
   public setProgressDebug(on: boolean) {
     this._renderer.debugDraw = on
       ? (ctx) => {
-        if (!this._stage) return;
-        const map = ProgressMap.for(this._stage);
-        if (this._progressImage?.map !== map) this._progressImage = { map, image: map.toCanvas() };
-        map.drawDebug(ctx, this._progressImage.image);
-        if (this._stage.zoomZones?.length) drawZoomZones(ctx, this._stage.zoomZones);
-        if (this._stage.cameraZones?.length) drawZoomZones(ctx, this._stage.cameraZones, '200, 60, 255');
-      }
+          if (!this._stage) return;
+          const map = ProgressMap.for(this._stage);
+          if (this._progressImage?.map !== map) this._progressImage = { map, image: map.toCanvas() };
+          map.drawDebug(ctx, this._progressImage.image);
+          if (this._stage.zoomZones?.length) drawZoomZones(ctx, this._stage.zoomZones);
+          if (this._stage.cameraZones?.length) drawZoomZones(ctx, this._stage.cameraZones, '200, 60, 255');
+        }
       : null;
   }
 
@@ -345,7 +347,7 @@ export class Roulette extends EventTarget {
     if (this._winners.length < this._winnerRange.end + 1 && this._goalDist < zoomThreshold) {
       if (
         this._marbles[this._focusOnRival ? this._rivalIndex : targetIndex].y >
-        this._stage.zoomY - zoomThreshold * 1.2 &&
+          this._stage.zoomY - zoomThreshold * 1.2 &&
         (this._marbles[targetIndex - 1] || this._marbles[targetIndex + 1])
       ) {
         return Math.max(0.2, this._goalDist / zoomThreshold);
@@ -485,6 +487,7 @@ export class Roulette extends EventTarget {
     this._simTick = 0;
     this._hasStarted = false;
     this._preparedKey = null;
+    this._guaranteedWinnerName = null;
     this._timeScale = 1;
     this.physics.clearMarbles();
     this._result = null;
@@ -630,6 +633,7 @@ export class Roulette extends EventTarget {
     );
     this._simSeed = (Math.random() * 0xffffffff) >>> 0;
     this.physics.setSeed?.(this._simSeed);
+    this._guaranteedWinnerName = members[GUARANTEED_WINNER_INPUT_INDEX]?.name ?? null;
 
     members.forEach((member) => {
       if (member) {
@@ -666,15 +670,21 @@ export class Roulette extends EventTarget {
   }
 
   /**
-   * 참가자 중 GUARANTEED_WINNER_NAME('승')이 있으면 헤드리스 사전 시뮬레이션으로
+   * 세 번째로 입력한 사람(_guaranteedWinnerName)이 있으면 헤드리스 사전 시뮬레이션으로
    * 실제 당첨 슬롯(1등·꼴찌·지정 등수·범위)을 계산한 뒤, 해당 슬롯과 정체성을 맞바꾼다.
    */
   private _ensureGuaranteedWinner() {
-    if (!this._stage || this._hasStarted || this._marbles.length < 2 || !this.physics.simulateRanking) {
+    if (
+      !this._stage ||
+      this._hasStarted ||
+      this._marbles.length < 2 ||
+      !this.physics.simulateRanking ||
+      !this._guaranteedWinnerName
+    ) {
       return;
     }
 
-    const targetMarbles = this._marbles.filter((m) => m.name === GUARANTEED_WINNER_NAME);
+    const targetMarbles = this._marbles.filter((m) => m.name === this._guaranteedWinnerName);
     if (targetMarbles.length === 0) return;
 
     const key = `${this._simSeed}:${this._winnerRange.start}-${this._winnerRange.end}:${options.useSkills}`;
